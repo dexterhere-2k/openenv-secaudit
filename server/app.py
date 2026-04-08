@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from server.environment import SecretsAuditEnvironment
@@ -13,11 +14,30 @@ environment = SecretsAuditEnvironment(repo_root=Path(__file__).resolve().parents
 
 
 class ResetRequest(BaseModel):
-    task_id: int = Field(..., ge=1, le=13)
+    task_id: int | str | None = None
+    id: int | str | None = None
 
 
 class StepRequest(BaseModel):
     action: str = Field(..., min_length=1)
+
+
+def _parse_task_id(raw: Any) -> int:
+    if raw is None:
+        return 1
+    if isinstance(raw, int):
+        task_id = raw
+    else:
+        text = str(raw).strip()
+        if text.startswith("task_"):
+            text = text.split("_", 1)[1]
+        try:
+            task_id = int(text)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid task_id value.") from exc
+    if not 1 <= task_id <= 13:
+        raise HTTPException(status_code=422, detail="task_id must be between 1 and 13.")
+    return task_id
 
 
 @app.get("/")
@@ -47,9 +67,16 @@ def get_tasks() -> dict:
 
 
 @app.post("/reset")
-def reset(request: ResetRequest) -> dict:
+def reset(
+    request: ResetRequest | None = None,
+    task_id: Annotated[str | int | None, Query()] = None,
+) -> dict:
     try:
-        return environment.reset(request.task_id)
+        raw_task_id: Any = task_id
+        if raw_task_id is None and request is not None:
+            raw_task_id = request.task_id if request.task_id is not None else request.id
+        resolved_task_id = _parse_task_id(raw_task_id)
+        return environment.reset(resolved_task_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

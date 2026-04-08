@@ -1,3 +1,10 @@
+---
+title: SecretsAuditEnv
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # SecretsAuditEnv
 
 SecretsAuditEnv is a FastAPI-based benchmark environment for evaluating whether an AI agent can remove leaked secrets from a real codebase without breaking the code that still needs to run. This repository is prepared as a GitHub-friendly submission package for the **Meta OpenEnv Hackathon**.
