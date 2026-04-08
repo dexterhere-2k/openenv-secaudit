@@ -1,0 +1,8 @@
+{
+  "id": 4,
+  "category": "easy",
+  "title": "System Logging",
+  "description": "Debug logging leaks a user token.",
+  "scan_mode": "dir",
+  "exclude_paths": []
+}

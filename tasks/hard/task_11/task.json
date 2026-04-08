@@ -1,0 +1,10 @@
+{
+  "id": 11,
+  "category": "hard",
+  "title": "Microservices",
+  "description": "The same API key is duplicated across five services.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

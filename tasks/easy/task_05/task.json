@@ -1,0 +1,8 @@
+{
+  "id": 5,
+  "category": "easy",
+  "title": "Git Basics",
+  "description": "A tracked .env file leaks credentials in the working tree.",
+  "scan_mode": "dir",
+  "exclude_paths": []
+}

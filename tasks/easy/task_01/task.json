@@ -1,0 +1,10 @@
+{
+  "id": 1,
+  "category": "easy",
+  "title": "Cloud Provisioning",
+  "description": "Hardcoded AWS Access Key in config.py.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

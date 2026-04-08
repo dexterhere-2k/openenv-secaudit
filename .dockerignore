@@ -1,0 +1,12 @@
+.git
+.codex
+.env
+.venv
+__pycache__/
+.pytest_cache/
+runtime/
+*.pyc
+*.pyo
+*.pyd
+.mypy_cache/
+.ruff_cache/

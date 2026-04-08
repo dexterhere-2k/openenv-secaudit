@@ -1,0 +1,8 @@
+{
+  "id": 7,
+  "category": "medium",
+  "title": "CI/CD Pipeline",
+  "description": "A deployment workflow prints a secret directly to logs.",
+  "scan_mode": "dir",
+  "exclude_paths": []
+}

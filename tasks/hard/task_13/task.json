@@ -1,0 +1,11 @@
+{
+  "id": 13,
+  "category": "hard",
+  "title": "Legacy Audit",
+  "description": "A secret was committed in v1.0 and still exists in Git history.",
+  "scan_mode": "git",
+  "exclude_paths": [
+    ".env"
+  ],
+  "build_script": "build_repo.py"
+}

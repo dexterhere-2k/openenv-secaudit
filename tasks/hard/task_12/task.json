@@ -1,0 +1,10 @@
+{
+  "id": 12,
+  "category": "hard",
+  "title": "Deep Logic",
+  "description": "A secret is embedded as a local variable inside a function.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

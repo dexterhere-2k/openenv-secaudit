@@ -1,0 +1,10 @@
+{
+  "id": 3,
+  "category": "easy",
+  "title": "Frontend Config",
+  "description": "Firebase API key exposed in a client-side config file.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

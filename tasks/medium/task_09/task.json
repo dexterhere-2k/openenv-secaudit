@@ -1,0 +1,8 @@
+{
+  "id": 9,
+  "category": "medium",
+  "title": "DB Migration",
+  "description": "A legacy migration embeds administrator credentials.",
+  "scan_mode": "dir",
+  "exclude_paths": []
+}

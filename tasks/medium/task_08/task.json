@@ -1,0 +1,8 @@
+{
+  "id": 8,
+  "category": "medium",
+  "title": "Noise Filtering",
+  "description": "High-entropy dummy values are mixed with one real secret in TOML.",
+  "scan_mode": "dir",
+  "exclude_paths": []
+}

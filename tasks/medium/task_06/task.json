@@ -1,0 +1,10 @@
+{
+  "id": 6,
+  "category": "medium",
+  "title": "Utility Module",
+  "description": "A base64-encoded auth token hides in utils.py.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

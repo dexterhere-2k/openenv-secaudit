@@ -1,0 +1,10 @@
+{
+  "id": 10,
+  "category": "medium",
+  "title": "Deployment",
+  "description": "A multiline RSA private key is embedded in a shell script.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}

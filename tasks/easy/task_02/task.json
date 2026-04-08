@@ -1,0 +1,10 @@
+{
+  "id": 2,
+  "category": "easy",
+  "title": "Database Layer",
+  "description": "Password embedded in a raw SQL connection string.",
+  "scan_mode": "dir",
+  "exclude_paths": [
+    ".env"
+  ]
+}
