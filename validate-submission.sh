@@ -210,3 +210,7 @@ for blocker in "${BLOCKERS[@]}"; do
   printf "${RED}- %s${NC}\n" "${blocker}"
 done
 exit 1
+
+
+
+
