@@ -431,9 +431,16 @@ def sanitize_observation_text(text: str) -> str:
 
 
 def enforce_atomic_action(action: str) -> str:
+    """Reject multi-command chaining but allow ${VAR} and curly braces in sed/grep."""
     if not action:
         return "true"
-    if re.search(r"&&|\|\||[;{}]", action):
+    # Reject && || ; chaining
+    if re.search(r"&&|\|\|", action):
+        return "true"
+    # Reject semicolons that aren't inside quotes
+    # Simple heuristic: if there's a ; outside of quotes, reject
+    stripped = re.sub(r"'[^']*'|\"[^\"]*\"", "", action)  # remove quoted strings
+    if ";" in stripped:
         return "true"
     return action
 
