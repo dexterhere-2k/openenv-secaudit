@@ -6,8 +6,6 @@ A reinforcement-learning benchmark that drops an AI agent into a git-backed code
 
 Production secret leaks remain a top-5 cause of cloud breaches. Developers commit API keys, push `.env` files, or leave credentials in migration scripts — then scramble to rotate and rewrite history. Existing linting tools flag secrets but don't fix them; LLM agents can, but there's no standardized benchmark to measure how well. **SecretsAuditEnv** fills that gap with a 13-task curriculum spanning trivial single-file fixes to multi-service cascading leaks with git-history rewriting, complete with a deterministic grading pipeline and an anti-gaming reward function.
 
----
-
 
 ---
 
@@ -201,8 +199,10 @@ The baseline agent (`inference.py`) loops over **3+ tasks** (required by OpenEnv
 1. **For each task** (`task_1`, `task_2`, `task_3`, ...):
    - Emit `[START] task=<id> env=secrets_audit model=<model>`
    - `POST /reset` with the task ID
-   - For up to `MAX_STEPS` (40):
-     - Build prompt from session state → call LLM → normalize action → `POST /step`
+   - **Auto-inject**: automatically runs `cat <primary_file>` to give the LLM context before it starts
+   - **Per-difficulty step cap**: Easy=8, Medium=15, Hard=25 (maximizes efficiency bonus)
+   - For each step:
+     - Build structured prompt with task-specific hints → call LLM → normalize action → `POST /step`
      - Emit `[STEP] step=N action=... reward=0.XX done=false error=null`
    - Call `POST /grader` with `{task_id, step_rewards, step_infos}` to get official score
    - Emit `[END] success=true steps=N score=0.XXX rewards=0.XX,0.XX,...`
@@ -218,9 +218,14 @@ The baseline agent (`inference.py`) loops over **3+ tasks** (required by OpenEnv
 | `ENV_URL` | No | Server URL, defaults to `http://localhost:7860` |
 | `TASK_ID` | No | Comma-separated task list, defaults to `task_1,task_2,task_3` |
 
+**Prompt engineering:**
+- Task-specific hints for Task 13 (git history leak — instructs agent to use `git filter-repo`)
+- Partial-fix detection — when reward is ~0.5, tells agent git history still leaks
+- Urgency escalation — after 5+ steps with no progress, forces direct fix attempt
+
 **Anti-loop features:**
 - Detects 3 consecutive identical actions with identical rewards → forces a different command
-- Filters natural language preambles before sending to bash
+- Smart atomic enforcement — rejects `&&` and `;` chaining but allows `${VAR}` in sed patterns
 - Ensures minimum 3 tasks are always run (auto-pads if fewer specified)
 
 ---
