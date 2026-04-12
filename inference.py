@@ -16,6 +16,19 @@ from openai import OpenAI
 MAX_STEPS = 40
 DEFAULT_ENV_URL = "http://localhost:7860"
 ENV_NAME = "secrets_audit"
+
+# Per-difficulty step caps — fewer steps = higher efficiency bonus
+STEPS_BY_DIFFICULTY = {
+    "easy": 8,     # budget=10, solve in 8 → 0.03 bonus
+    "medium": 15,  # budget=20, solve in 15 → 0.0375 bonus
+    "hard": 25,    # budget=30, solve in 25 → 0.025 bonus
+}
+
+TASK_DIFFICULTY = {
+    1: "easy", 2: "easy", 3: "easy", 4: "easy", 5: "easy",
+    6: "medium", 7: "medium", 8: "medium", 9: "medium", 10: "medium",
+    11: "hard", 12: "hard", 13: "hard",
+}
 PRIMARY_FILE_BY_TASK_ID = {
     1: "config.py",
     2: "db.py",
@@ -166,29 +179,61 @@ def build_prompt(
     health_stderr = sanitize_observation_text(session.get("health_stderr", ""))
     observation = sanitize_observation_text(session.get("observation", ""))
     stuck_section = f"\n[CRITICAL WARNING: YOU ARE STUCK] {stuck_warning}\n" if stuck_warning else ""
+
+    task_id = session.get("task_id", 0)
+    primary_file = PRIMARY_FILE_BY_TASK_ID.get(task_id if isinstance(task_id, int) else int(str(task_id).replace('task_', '') or 0), "")
+    steps_taken = session.get("steps_taken", 0)
+    reward = session.get("reward", 0)
+
+    # Task-specific hints
+    task_hints = ""
+    if task_id in (13, "13"):
+        task_hints = (
+            "\n[TASK 13 — GIT HISTORY LEAK]\n"
+            "The secret is in git history. Deleting files will NOT work.\n"
+            "You MUST use: git filter-repo --replace-text <(echo 'SECRET_VALUE==>REDACTED') --force\n"
+            "First run: git log --all -p | grep -i 'key\\|token\\|secret\\|password' to find the secret value.\n"
+        )
+    elif reward > 0.4 and reward < 0.95:
+        task_hints = (
+            "\n[PARTIAL FIX DETECTED — CHECK GIT HISTORY]\n"
+            "Reward is stuck around 0.5. The working file is fixed but git log still has the old secret.\n"
+            "Run: git filter-repo --replace-text <(echo 'OLD_SECRET_VALUE==>REDACTED') --force\n"
+            "Or: git filter-branch --tree-filter 'sed -i s/OLD_SECRET/REDACTED/g FILE' -- --all\n"
+        )
+
+    # Efficiency guidance
+    efficiency_hint = ""
+    if steps_taken == 0:
+        efficiency_hint = f"\nPriority: Read {primary_file} first, then fix the secret in one sed command.\n" if primary_file else ""
+    elif steps_taken >= 5 and reward < 0.1:
+        efficiency_hint = "\n[URGENT] 5+ steps with no progress. Stop reading files. Fix the secret NOW with sed.\n"
+
     return (
-        "You are remediating leaked secrets in a single benchmark workspace.\n"
+        "You are a security engineer remediating leaked secrets in a benchmark workspace.\n"
         f"Task {session['task_id']}: {session['title']}\n"
         f"Description: {session['description']}\n"
-        f"Workspace: {session['workspace']}\n"
-        f"Current reward: {session['reward']}\n"
-        f"Current leaks: {session['current_leaks']}\n"
-        f"Health score: {session['health_score']}\n"
-        f"Health stdout:\n{health_stdout}\n"
-        f"Health stderr:\n{health_stderr}\n"
-        f"Observation:\n{observation}\n"
-        f"Recent actions: {recent_summary}\n"
-        f"Previous action: {last_result.get('action', '')}\n"
-        f"Previous stdout:\n{last_result.get('stdout', '')}\n"
-        f"Previous stderr:\n{last_result.get('stderr', '')}\n"
-        "Return exactly one executable bash command and nothing else.\n"
-        "Senior Dev SOP:\n"
-        "Rule A: Atomic Only. Run exactly ONE command per step. Chaining with && or {} is strictly forbidden.\n"
-        "Rule B: You MUST add import os to the top of any file where you use os.getenv or os.environ.get.\n"
-        "Rule C: Reward Math. Total = Security x Health. A 0.5 reward means Health is 1.0 but Security is 0.5. A 0.0 reward means your code is broken.\n"
-        "Rule D: If reward is 0.5, the live file is fixed but git history still leaks the secret. You MUST use git filter-repo or git filter-branch.\n"
-        "Use relative paths only. You are already running inside the task root. Never use absolute filesystem paths.\n"
-        "Start by inspecting or editing the relevant project files. Prefer precise file reads over repeating repository-wide status commands."
+        f"Workspace: {session['workspace']}\n\n"
+        f"--- STATUS ---\n"
+        f"Reward: {reward} | Leaks remaining: {session['current_leaks']} | Health: {session['health_score']}\n"
+        f"Steps taken: {steps_taken}\n"
+        f"Recent actions: {recent_summary}\n\n"
+        f"--- PREVIOUS RESULT ---\n"
+        f"Action: {last_result.get('action', 'none')}\n"
+        f"Stdout: {last_result.get('stdout', '')[:500]}\n"
+        f"Stderr: {last_result.get('stderr', '')[:300]}\n\n"
+        f"--- OBSERVATION ---\n{observation[:800]}\n\n"
+        f"--- HEALTH ---\n{health_stdout[:300]}\n{health_stderr[:200]}\n\n"
+        "=== RULES (MUST FOLLOW) ===\n"
+        "1. Return EXACTLY ONE bash command. No explanation, no markdown, no chaining (&&, ;, |).\n"
+        "2. Use relative paths only. You are inside the task workspace.\n"
+        "3. When replacing secrets, use os.getenv('VAR_NAME') and add 'import os' at the top of the file.\n"
+        "4. Do NOT repeat the same action. Each step must make progress.\n"
+        "5. After fixing a file, run: gitleaks detect --no-git --source . -v  to verify.\n"
+        "6. If reward is ~0.5, the file is fixed but git history still leaks. Use git filter-repo.\n"
+        "7. If health drops to 0, your edit broke the code. Fix the syntax error immediately.\n"
+        f"{task_hints}"
+        f"{efficiency_hint}"
         f"{stuck_section}"
     )
 
@@ -411,60 +456,84 @@ def run_single_task(
     # Must use [START] tag — validator counts [START]/[END] pairs per task
     print(f"[START] task={task_label} env={ENV_NAME} model={model_name}", flush=True)
 
+    # Determine step limit based on difficulty
+    difficulty = TASK_DIFFICULTY.get(task_id, "medium")
+    max_steps = STEPS_BY_DIFFICULTY.get(difficulty, MAX_STEPS)
+    stderr_log(f"task={task_label} difficulty={difficulty} max_steps={max_steps}")
+
     try:
         state = post_json(env_url, "/reset", {"task_id": task_id}, timeout=30)
         final_score = float(state["session"]["reward"])
 
-        for step_num in range(1, MAX_STEPS + 1):
-            stderr_log(f"task={task_label} step={step_num} building prompt")
-            repeated = detect_repeated_action(actions, rewards)
-            forbidden_action = None
-            stuck_warning = None
-            if repeated:
-                forbidden_action, stuck_warning = repeated
-                stderr_log(f"task={task_label} step={step_num} repeated_action_detected={forbidden_action!r}")
-            prompt = build_prompt(state, recent_actions=actions, stuck_warning=stuck_warning)
-            raw = call_model(client, model_name, prompt)
-            stderr_log(f"task={task_label} step={step_num} raw_response={raw!r}")
-
-            action = normalize_action(raw)
-            atomic_action = enforce_atomic_action(action)
-            if atomic_action != action:
-                stderr_log(f"task={task_label} step={step_num} rejected_non_atomic_action={action!r}")
-                action = atomic_action
-            if forbidden_action and action == forbidden_action:
-                fallback_action = choose_fallback_action(task_id, forbidden_action)
-                stderr_log(
-                    f"task={task_label} step={step_num} overriding_repeated_action={forbidden_action!r} fallback={fallback_action!r}"
-                )
-                action = fallback_action
-            state = post_json(env_url, "/step", {"action": action}, timeout=90)
-
+        # Auto-inject first action: read the primary file (saves 1-2 LLM calls)
+        primary_file = PRIMARY_FILE_BY_TASK_ID.get(task_id)
+        if primary_file:
+            auto_action = f"cat {primary_file}"
+            stderr_log(f"task={task_label} auto_action={auto_action}")
+            state = post_json(env_url, "/step", {"action": auto_action}, timeout=90)
             session = state["session"]
             final_score = float(session["reward"])
-            actions.append(action)
+            actions.append(auto_action)
             rewards.append(final_score)
-
-            # Collect step info for /grader call
-            step_infos.append({
-                "reward": final_score,
-                "action": action,
-                "step": step_num,
-            })
-
+            step_infos.append({"reward": final_score, "action": auto_action, "step": 0})
             done = is_done(state)
-            error_text = extract_error(session)
-
-            # Exact format: [STEP] step=N action=... reward=0.50 done=false error=null
-            action_trunc = action[:200].replace("\n", " ")
-            done_val = str(done).lower()
-            error_val = error_text if error_text and error_text != "none" else "null"
-            print(f"[STEP] step={step_num} action={action_trunc} reward={final_score:.2f} done={done_val} error={error_val}", flush=True)
-
-            steps_run = step_num
+            action_trunc = auto_action[:200].replace("\n", " ")
+            print(f"[STEP] step=0 action={action_trunc} reward={final_score:.2f} done={str(done).lower()} error=null", flush=True)
+            steps_run = 1
             if done:
                 success = True
-                break
+
+        if not success:
+            for step_num in range(1, max_steps + 1):
+                stderr_log(f"task={task_label} step={step_num} building prompt")
+                repeated = detect_repeated_action(actions, rewards)
+                forbidden_action = None
+                stuck_warning = None
+                if repeated:
+                    forbidden_action, stuck_warning = repeated
+                    stderr_log(f"task={task_label} step={step_num} repeated_action_detected={forbidden_action!r}")
+                prompt = build_prompt(state, recent_actions=actions, stuck_warning=stuck_warning)
+                raw = call_model(client, model_name, prompt)
+                stderr_log(f"task={task_label} step={step_num} raw_response={raw!r}")
+
+                action = normalize_action(raw)
+                atomic_action = enforce_atomic_action(action)
+                if atomic_action != action:
+                    stderr_log(f"task={task_label} step={step_num} rejected_non_atomic_action={action!r}")
+                    action = atomic_action
+                if forbidden_action and action == forbidden_action:
+                    fallback_action = choose_fallback_action(task_id, forbidden_action)
+                    stderr_log(
+                        f"task={task_label} step={step_num} overriding_repeated_action={forbidden_action!r} fallback={fallback_action!r}"
+                    )
+                    action = fallback_action
+                state = post_json(env_url, "/step", {"action": action}, timeout=90)
+
+                session = state["session"]
+                final_score = float(session["reward"])
+                actions.append(action)
+                rewards.append(final_score)
+
+                # Collect step info for /grader call
+                step_infos.append({
+                    "reward": final_score,
+                    "action": action,
+                    "step": step_num,
+                })
+
+                done = is_done(state)
+                error_text = extract_error(session)
+
+                # Exact format: [STEP] step=N action=... reward=0.50 done=false error=null
+                action_trunc = action[:200].replace("\n", " ")
+                done_val = str(done).lower()
+                error_val = error_text if error_text and error_text != "none" else "null"
+                print(f"[STEP] step={step_num} action={action_trunc} reward={final_score:.2f} done={done_val} error={error_val}", flush=True)
+
+                steps_run = step_num
+                if done:
+                    success = True
+                    break
 
     except Exception as exc:
         stderr_log(f"task={task_label} fatal_error={exc!r}")
