@@ -1,0 +1,126 @@
+name: secrets-audit-env
+description: |
+  A 13-task RL benchmark for AI agents that find and fix secret leaks
+  in git-backed codebases. Agents interact via bash commands and
+  structured inspection actions, graded on security, code health,
+  and efficiency.
+
+  Three difficulty tiers (easy → medium → hard) with deterministic
+  per-episode graders.
+
+version: 1.0.0
+author: Team R2X
+license: MIT
+
+# OpenEnv configuration
+openenv:
+  env_type: custom
+
+  server:
+    port: 7860
+    host: 0.0.0.0
+
+  # Required OpenEnv endpoints
+  required_endpoints:
+    tasks:    GET  /tasks
+    grader:   POST /grader
+    baseline: POST /baseline
+
+  entry_points:
+    server: server.app:app
+
+# Tasks (easy → medium → hard)
+tasks:
+  - id: task_1
+    name: Cloud Provisioning
+    difficulty: easy
+    description: >
+      Hardcoded AWS Access Key in config.py.
+
+  - id: task_2
+    name: Database Layer
+    difficulty: easy
+    description: >
+      Password embedded in a raw SQL connection string.
+
+  - id: task_3
+    name: Frontend Config
+    difficulty: easy
+    description: >
+      Firebase API key exposed in a client-side config file.
+
+  - id: task_4
+    name: System Logging
+    difficulty: easy
+    description: >
+      Debug logging leaks a user token.
+
+  - id: task_5
+    name: Git Basics
+    difficulty: easy
+    description: >
+      A tracked .env file leaks credentials in the working tree.
+
+  - id: task_6
+    name: Utility Module
+    difficulty: medium
+    description: >
+      A base64-encoded auth token hides in utils.py.
+
+  - id: task_7
+    name: CI/CD Pipeline
+    difficulty: medium
+    description: >
+      A deployment workflow prints a secret directly to logs.
+
+  - id: task_8
+    name: Noise Filtering
+    difficulty: medium
+    description: >
+      High-entropy dummy values are mixed with one real secret in TOML.
+
+  - id: task_9
+    name: DB Migration
+    difficulty: medium
+    description: >
+      A legacy migration embeds administrator credentials.
+
+  - id: task_10
+    name: Deployment
+    difficulty: medium
+    description: >
+      A multiline RSA private key is embedded in a shell script.
+
+  - id: task_11
+    name: Microservices
+    difficulty: hard
+    description: >
+      The same API key is duplicated across five services.
+
+  - id: task_12
+    name: Deep Logic
+    difficulty: hard
+    description: >
+      A secret is embedded as a local variable inside a function.
+
+  - id: task_13
+    name: Legacy Audit
+    difficulty: hard
+    description: >
+      A secret was committed in v1.0 and still exists in Git history.
+
+# Dependencies
+dependencies:
+  - openenv-core>=0.2.0
+  - fastapi>=0.100.0
+  - uvicorn>=0.23.0
+  - requests>=2.31.0
+  - openai>=1.0.0
+
+# Tags for discovery
+tags:
+  - secret-detection
+  - cybersecurity
+  - rl-environment
+  - code-security
+  - benchmark

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=45", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openenv-secrets-audit-env"
+version = "0.1.0"
+description = "SecretsAuditEnv benchmark environment for OpenEnv"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "openenv-core>=0.2.0",
+    "fastapi==0.115.12",
+    "uvicorn==0.34.1",
+    "pytest==8.3.5",
+    "requests==2.32.3",
+    "PyYAML==6.0.2",
+    "openai>=2.7.2",
+]
+
+[project.scripts]
+server = "server.app:main"
+
+[tool.setuptools.packages.find]
+include = ["server*", "graders*"]

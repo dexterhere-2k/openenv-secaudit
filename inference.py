@@ -14,7 +14,7 @@ from openai import OpenAI
 
 
 MAX_STEPS = 40
-DEFAULT_ENV_URL = "http://localhost:8000"
+DEFAULT_ENV_URL = "http://localhost:7860"
 ENV_NAME = "secrets_audit"
 PRIMARY_FILE_BY_TASK_ID = {
     1: "config.py",
@@ -40,11 +40,17 @@ def normalize_action(raw: str) -> str:
     if _looks_like_provider_error(text):
         return "true"
 
+    # Try extracting from ```bash ... ``` fences first
     fence_match = re.search(r"```(?:bash|sh)?\s*(.*?)```", text, re.DOTALL)
     if fence_match:
         text = fence_match.group(1).strip()
     if _looks_like_provider_error(text):
         return "true"
+
+    # Try extracting from XML tool_call (Minimax, etc.)
+    xml_match = re.search(r'<parameter\s+name="command">(.*?)</parameter>', text, re.DOTALL)
+    if xml_match:
+        text = xml_match.group(1).strip()
 
     lines = [
         line.strip()
@@ -54,10 +60,17 @@ def normalize_action(raw: str) -> str:
     if not lines:
         return "true"
 
+    # If first line looks like a shell command, use it
     first_line = lines[0]
-    if len(lines) > 1 and not _looks_like_shell(first_line):
-        return "true"
-    return first_line if _looks_like_shell(first_line) else "true"
+    if _looks_like_shell(first_line):
+        return first_line
+
+    # If first line is prose, scan remaining lines for a shell command
+    for line in lines[1:]:
+        if _looks_like_shell(line):
+            return line
+
+    return "true"
 
 
 def _looks_like_shell(line: str) -> bool:
@@ -67,6 +80,7 @@ def _looks_like_shell(line: str) -> bool:
         "here",
         "this",
         "i ",
+        "i'",
         "you ",
         "the ",
         "to ",
@@ -74,6 +88,18 @@ def _looks_like_shell(line: str) -> bool:
         "run ",
         "use ",
         "first ",
+        "let ",
+        "let's",
+        "looking",
+        "now ",
+        "next ",
+        "since ",
+        "note",
+        "okay",
+        "sure",
+        "great",
+        "step ",
+        "<",
     )
     lowered = line.lower()
     if lowered.startswith(prose_prefixes):
@@ -284,7 +310,7 @@ def post_json(base_url: str, path: str, payload: dict[str, Any], timeout: int) -
 
 def is_done(state: dict[str, Any]) -> bool:
     session = state["session"]
-    return float(session["reward"]) >= 1.0
+    return float(session["reward"]) >= 0.99
 
 
 def extract_error(session: dict[str, Any]) -> str:
@@ -367,53 +393,49 @@ def enforce_atomic_action(action: str) -> str:
     return action
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Meta OpenEnv Round 1 inference loop.")
-    parser.add_argument("--task-id", default=os.environ.get("TASK_ID", "task_1"))
-    args = parser.parse_args()
-
-    api_base_url = os.environ["API_BASE_URL"].rstrip("/")
-    hf_token = os.environ["HF_TOKEN"]
-    model_name = os.environ["MODEL_NAME"]
-    env_url = os.environ.get("ENV_URL", DEFAULT_ENV_URL).rstrip("/")
-    task_id_value = str(args.task_id)
-    task_id = parse_task_id(task_id_value)
-
-    client = OpenAI(base_url=api_base_url, api_key=hf_token, timeout=60)
-
+def run_single_task(
+    client: OpenAI,
+    model_name: str,
+    env_url: str,
+    task_id: int,
+    task_label: str,
+) -> float:
+    """Run a single task episode and return the graded score."""
     rewards: list[float] = []
+    step_infos: list[dict] = []
     actions: list[str] = []
     success = False
     steps_run = 0
     final_score = 0.0
 
-    stdout_tag("START", task=task_id_value, env=ENV_NAME, model=model_name)
+    # Must use [START] tag — validator counts [START]/[END] pairs per task
+    print(f"[START] task={task_label} env={ENV_NAME} model={model_name}", flush=True)
 
     try:
         state = post_json(env_url, "/reset", {"task_id": task_id}, timeout=30)
         final_score = float(state["session"]["reward"])
 
         for step_num in range(1, MAX_STEPS + 1):
-            stderr_log(f"step={step_num} building prompt")
+            stderr_log(f"task={task_label} step={step_num} building prompt")
             repeated = detect_repeated_action(actions, rewards)
             forbidden_action = None
             stuck_warning = None
             if repeated:
                 forbidden_action, stuck_warning = repeated
-                stderr_log(f"step={step_num} repeated_action_detected={forbidden_action!r}")
+                stderr_log(f"task={task_label} step={step_num} repeated_action_detected={forbidden_action!r}")
             prompt = build_prompt(state, recent_actions=actions, stuck_warning=stuck_warning)
             raw = call_model(client, model_name, prompt)
-            stderr_log(f"step={step_num} raw_response={raw!r}")
+            stderr_log(f"task={task_label} step={step_num} raw_response={raw!r}")
 
             action = normalize_action(raw)
             atomic_action = enforce_atomic_action(action)
             if atomic_action != action:
-                stderr_log(f"step={step_num} rejected_non_atomic_action={action!r}")
+                stderr_log(f"task={task_label} step={step_num} rejected_non_atomic_action={action!r}")
                 action = atomic_action
             if forbidden_action and action == forbidden_action:
                 fallback_action = choose_fallback_action(task_id, forbidden_action)
                 stderr_log(
-                    f"step={step_num} overriding_repeated_action={forbidden_action!r} fallback={fallback_action!r}"
+                    f"task={task_label} step={step_num} overriding_repeated_action={forbidden_action!r} fallback={fallback_action!r}"
                 )
                 action = fallback_action
             state = post_json(env_url, "/step", {"action": action}, timeout=90)
@@ -422,17 +444,22 @@ def main() -> None:
             final_score = float(session["reward"])
             actions.append(action)
             rewards.append(final_score)
+
+            # Collect step info for /grader call
+            step_infos.append({
+                "reward": final_score,
+                "action": action,
+                "step": step_num,
+            })
+
             done = is_done(state)
             error_text = extract_error(session)
 
-            stdout_tag(
-                "STEP",
-                step=step_num,
-                action=action,
-                reward=final_score,
-                done=bool_text(done),
-                error=error_text,
-            )
+            # Exact format: [STEP] step=N action=... reward=0.50 done=false error=null
+            action_trunc = action[:200].replace("\n", " ")
+            done_val = str(done).lower()
+            error_val = error_text if error_text and error_text != "none" else "null"
+            print(f"[STEP] step={step_num} action={action_trunc} reward={final_score:.2f} done={done_val} error={error_val}", flush=True)
 
             steps_run = step_num
             if done:
@@ -440,16 +467,78 @@ def main() -> None:
                 break
 
     except Exception as exc:
-        stderr_log(f"fatal_error={exc!r}")
+        stderr_log(f"task={task_label} fatal_error={exc!r}")
         traceback.print_exc(file=sys.stderr)
 
-    stdout_tag(
-        "END",
-        success=bool_text(success),
-        steps=steps_run,
-        score=final_score,
-        rewards=json.dumps(rewards),
+    # Call POST /grader to get the official score (matching reference project)
+    try:
+        grade_result = post_json(env_url, "/grader", {
+            "task_id": task_label,
+            "step_rewards": rewards,
+            "step_infos": step_infos,
+        }, timeout=30)
+        graded_score = float(grade_result.get("score", final_score))
+    except Exception as exc:
+        stderr_log(f"task={task_label} grader_call_failed={exc!r}")
+        graded_score = final_score
+
+    # Clamp to strict (0, 1) for validator
+    graded_score = max(0.01, min(0.99, graded_score))
+
+    # Must use [END] tag — validator counts [START]/[END] pairs
+    rewards_str = ",".join(f"{r:.2f}" for r in rewards)
+    print(f"[END] success={str(success).lower()} steps={steps_run} score={graded_score:.3f} rewards={rewards_str}", flush=True)
+
+    return graded_score
+
+
+# Default tasks to run — validator requires at least 3
+DEFAULT_TASKS = "task_1,task_2,task_3"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Meta OpenEnv Round 1 inference loop.")
+    parser.add_argument(
+        "--task-id",
+        default=os.environ.get("TASK_ID", DEFAULT_TASKS),
+        help="Comma-separated list of task IDs to run (e.g. task_1,task_2,task_3)",
     )
+    args = parser.parse_args()
+
+    api_base_url = os.environ.get("API_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    hf_token = os.environ.get("HF_TOKEN", "")
+    model_name = os.environ.get("MODEL_NAME", "Qwen/Qwen2.5-72b-instruct")
+    env_url = os.environ.get("ENV_URL", DEFAULT_ENV_URL).rstrip("/")
+
+    client = OpenAI(base_url=api_base_url, api_key=hf_token, timeout=60)
+
+    # Parse comma-separated task list
+    raw_tasks = str(args.task_id).strip()
+    if "," in raw_tasks:
+        task_labels = [t.strip() for t in raw_tasks.split(",") if t.strip()]
+    else:
+        task_labels = [raw_tasks]
+
+    # Ensure at least 3 tasks for the validator
+    if len(task_labels) < 3:
+        all_defaults = ["task_1", "task_2", "task_3"]
+        for t in all_defaults:
+            if t not in task_labels:
+                task_labels.append(t)
+            if len(task_labels) >= 3:
+                break
+
+    # No global [START]/[END] — each task emits its own [START]/[END] pair
+    # The validator counts how many [END] lines have valid scores
+    all_scores: dict[str, float] = {}
+
+    for task_label in task_labels:
+        task_id = parse_task_id(task_label)
+        score = run_single_task(client, model_name, env_url, task_id, task_label)
+        all_scores[task_label] = score
+
+    # Summary to stderr only (not parsed by validator)
+    stderr_log(f"tasks_run={len(all_scores)} avg_score={round(sum(all_scores.values()) / max(len(all_scores), 1), 4)}")
 
 
 if __name__ == "__main__":

@@ -6,5 +6,29 @@
   "scan_mode": "dir",
   "exclude_paths": [
     ".env"
+  ],
+  "secrets": [
+    {
+      "id": "s1",
+      "type": "base64_github_token",
+      "path": "utils.py",
+      "line": 4,
+      "visibility": "surface"
+    },
+    {
+      "id": "s2",
+      "type": "assignment_secret",
+      "path": "utils.py",
+      "line": 4,
+      "visibility": "shallow"
+    },
+    {
+      "id": "s3",
+      "type": "github_token",
+      "path": "utils.py",
+      "line": 4,
+      "visibility": "deep",
+      "requires_action": "inspect_encoded"
+    }
   ]
 }

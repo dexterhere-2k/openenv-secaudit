@@ -1,332 +1,298 @@
----
-title: SecretsAuditEnv
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # SecretsAuditEnv
 
-SecretsAuditEnv is a FastAPI-based benchmark environment for evaluating whether an AI agent can remove leaked secrets from a real codebase without breaking the code that still needs to run. This repository is prepared as a GitHub-friendly submission package for the **Meta OpenEnv Hackathon**.
+A reinforcement-learning benchmark that drops an AI agent into a git-backed codebase seeded with realistic secret leaks — hardcoded API keys, base64-encoded tokens, credentials buried in git history — and grades how quickly and safely the agent remediates every one. The environment runs as a stateless FastAPI server; the agent interacts over HTTP with bash commands and structured inspection actions, receiving a composite reward after every step that captures security progress, code health, and time efficiency.
 
-The core idea is simple: fixing a secret leak is only useful if the application still works afterward. SecretsAuditEnv turns that into a measurable environment with isolated task workspaces, automatic grading, a step-based API, and a 13-task curriculum that scales from easy plaintext leaks to git-history rewrites.
+## Why This Exists
 
-## Submission Summary
+Production secret leaks remain a top-5 cause of cloud breaches. Developers commit API keys, push `.env` files, or leave credentials in migration scripts — then scramble to rotate and rewrite history. Existing linting tools flag secrets but don't fix them; LLM agents can, but there's no standardized benchmark to measure how well. **SecretsAuditEnv** fills that gap with a 13-task curriculum spanning trivial single-file fixes to multi-service cascading leaks with git-history rewriting, complete with a deterministic grading pipeline and an anti-gaming reward function.
 
-- **Hackathon**: Meta OpenEnv Hackathon
-- **Project name**: SecretsAuditEnv
-- **Environment type**: Interactive benchmark / agent evaluation environment
-- **Primary use case**: Test secret-remediation agents in a controlled Git-backed sandbox
-- **Deployment target**: Local Docker or Hugging Face Spaces (Docker SDK)
-- **Interface**: FastAPI endpoints plus a headless `inference.py` agent runner
+---
 
-## What Problem This Project Solves
 
-Most secret-scanning demos stop at detection. Real remediation is harder:
+---
 
-- the secret may be hidden in code, config, logs, SQL, shell scripts, or encoded strings
-- removing the secret may break tests or runtime behavior
-- deleting files or `.git` history should not count as a successful fix
-- historical leaks in Git need stronger treatment than working-tree-only cleanup
 
-SecretsAuditEnv focuses on that full workflow. It evaluates agents not only on whether they reduce leak findings, but also on whether they preserve functionality under test.
+## Task Curriculum
 
-## Why This Environment Is Well-Suited For A Hackathon Submission
+All 13 tasks are defined in `tasks/` with full metadata in each `task.json`. Secret types are detected by `graders/security.py` using regex patterns for AWS keys, GitHub tokens, Firebase keys, connection strings, private keys, SQL passwords, assignment secrets, and base64-encoded variants.
 
-- It targets a concrete and relevant security problem: secret leakage in software repositories.
-- It is interactive, not static: agents must act step by step inside a real workspace.
-- It includes measurable reward logic, not subjective judging.
-- It covers multiple leak formats and remediation patterns.
-- It includes safeguards against trivial or destructive strategies.
-- It is packaged for reproducible local runs and Hugging Face Space deployment.
+| ID | Difficulty | Title | Description | Scan Mode | Visibility Tiers | Conflict Map |
+|----|-----------|-------|-------------|-----------|-------------------|--------------|
+| 1 | Easy | Cloud Provisioning | Hardcoded AWS Access Key in config.py | `dir` | surface, surface, shallow | — |
+| 2 | Easy | Database Layer | Password embedded in a raw SQL connection string | `dir` | surface, surface, shallow | — |
+| 3 | Easy | Frontend Config | Firebase API key exposed in a client-side config file | `dir` | surface, surface, shallow | — |
+| 4 | Easy | System Logging | Debug logging leaks a user token | `dir` | surface, surface, shallow | — |
+| 5 | Easy | Git Basics | A tracked .env file leaks credentials in the working tree | `dir` | surface, surface, shallow | — |
+| 6 | Medium | Utility Module | A base64-encoded auth token hides in utils.py | `dir` | surface, shallow, deep | — |
+| 7 | Medium | CI/CD Pipeline | A deployment workflow prints a secret directly to logs | `dir` | surface, shallow, deep | — |
+| 8 | Medium | Noise Filtering | High-entropy dummy values are mixed with one real secret in TOML | `dir` | surface, shallow, deep | — |
+| 9 | Medium | DB Migration | A legacy migration embeds administrator credentials | `dir` | surface, shallow, deep | — |
+| 10 | Medium | Deployment | A multiline RSA private key is embedded in a shell script | `dir` | surface, shallow, deep | — |
+| 11 | Hard | Microservices | The same API key is duplicated across five services | `dir` | surface, deep, cascading | ✓ |
+| 12 | Hard | Deep Logic | A secret is embedded as a local variable inside a function | `dir` | surface, deep, cascading | ✓ |
+| 13 | Hard | Legacy Audit | A secret was committed in v1.0 and still exists in Git history | `git` | surface, deep, cascading | ✓ |
 
-## How The Environment Works
+**Scan modes**: `dir` scans the working directory only. `git` scans the full git commit history (all revisions), so agents must use `git filter-repo` to clean history — deleting files won't work.
 
-Each run starts by selecting one of 13 tasks. The environment materializes that task into an isolated runtime workspace, evaluates the initial security and health state, and exposes the session through the API.
+---
 
-An agent then interacts with the environment in a loop:
+## Secret Visibility Tiers
 
-1. Call `POST /reset` with a task id.
-2. Inspect the returned state, current reward, leak count, and health feedback.
-3. Send exactly one shell command at a time through `POST /step`.
-4. After every command, the environment re-runs grading and returns the updated state.
+Secrets are not all visible at episode start. The environment implements a 4-tier progressive disclosure system defined per-secret in `task.json`:
 
-This makes the benchmark compatible with command-producing coding agents and easy to plug into an external evaluator.
+| Tier | When Visible | Typical Use |
+|------|-------------|-------------|
+| `SURFACE` | Immediately on `/reset` | Obvious hardcoded keys in source files |
+| `SHALLOW` | After agent calls `inspect_file <path>` | Secrets that require reading the file to notice |
+| `DEEP` | After `inspect_git_history` or `inspect_encoded` | Secrets in git commits or base64-encoded blobs |
+| `CASCADING` | After a specified trigger secret is fixed | Secrets that only become relevant after another is remediated |
 
-## Architecture
+Hard tasks (11–13) include **conflict maps** that encode dependencies: fixing secret `s1` may *reveal* `s3`, while `s2` may *block* `s3` until resolved.
 
-| Component | Purpose |
-| --- | --- |
-| `server/environment.py` | Orchestrates sessions, workspace resets, grading, and step execution |
-| `server/app.py` | FastAPI wrapper exposing the benchmark API |
-| `graders/security.py` | Secret-detection logic, allowlists, entropy checks, base64 decoding, and git-history scanning |
-| `graders/health.py` | Functional validation through `pytest` and JUnit XML parsing |
-| `graders/reward.py` | Combines security and health into the final reward |
-| `tasks/` | Source corpus for all 13 benchmark tasks |
-| `inference.py` | Headless agent loop using an OpenAI-compatible API |
-| `tools/generate_tasks.py` | Regenerates the task corpus |
-| `validate-submission.sh` | Preflight script for smoke-testing submission readiness |
-| `Dockerfile` + `hf_space_entrypoint.sh` | Containerized deployment for Hugging Face Spaces |
+---
 
-## Grading And Reward Logic
+## Reward Formula
 
-The benchmark uses a two-part evaluation:
+Defined in `graders/reward.py`. Computed fresh after every `/step`:
 
-### 1. Security Score
+```
+detection_score = (initial_leaks - current_leaks) / initial_leaks
+base            = 0.4 × detection_score + 0.6 × detection_score     # (remediation = detection for now)
+health_score    = pytest_passed / pytest_total                       # 0.0 if errors > 0 or total == 0
+efficiency      = 0.15 × max(0, 1 - steps_taken / step_budget)      # decays linearly per step
 
-The security grader scans the task workspace for leaked secrets. In the current implementation, this is done by a local rule-based scanner aligned with a Gitleaks-style benchmark workflow.
-
-It looks for:
-
-- AWS access keys
-- GitHub tokens
-- Firebase API keys
-- service tokens
-- private keys
-- database connection strings
-- SQL password fragments
-- high-entropy assignment values
-- base64-encoded secrets that decode into known patterns
-
-It also supports allowlisting through `.gitleaks.toml`, which matters for noisy scenarios such as Task 8.
-
-For tasks that scan the working tree, the reward side uses the number of current findings. For the history-aware task, the grader walks Git revisions and scans file contents across commits.
-
-**Security formula**
-
-```text
-security_score = (initial_leaks - current_leaks) / initial_leaks
+if base > 0:
+    total_reward = min(1.0, base × health_score + efficiency)
+else:
+    total_reward = 0.0                                               # no free points for doing nothing
 ```
 
-If `initial_leaks` is zero, the security score defaults to `1.0`.
+**Key properties:**
+- Reward is **0.0 until the agent actually fixes something** — read-only commands like `cat` or `ls` cannot earn reward
+- **Health gate**: breaking the test suite (e.g., deleting imports) multiplies reward toward zero
+- **Efficiency bonus** (0.0–0.15): rewards agents that solve in fewer steps. Decays to 0 at step budget
+- **Step budgets**: Easy = 10, Medium = 20, Hard = 30
 
-### 2. Health Score
+---
 
-The health grader runs:
+## Action Space
+
+Actions are sent as the `action` field in `POST /step`. Two categories:
+
+### Structured Actions (intercepted before bash)
+
+| Action | Format | Effect |
+|--------|--------|--------|
+| `inspect_file` | `inspect_file <path>` | Marks file as inspected → unlocks SHALLOW secrets for that path |
+| `inspect_git_history` | `inspect_git_history [path]` | Scans git history → unlocks all DEEP secrets requiring git inspection |
+| `inspect_encoded` | `inspect_encoded <path> [line]` | Decodes base64 blobs → unlocks DEEP encoded secrets for that path |
+
+### Bash Commands (executed in workspace via `/usr/bin/bash -lc`)
+
+Any string that doesn't match a structured prefix is executed as a bash command in the task workspace. Common patterns:
+
+- `cat config.py` — read file contents
+- `sed -i 's/AKIA.../os.getenv("AWS_KEY")/' config.py` — redact a secret
+- `git filter-repo --replace-text <(echo 'ghp_xxx==>REDACTED') --force` — clean git history
+- `gitleaks detect --no-git --source .` — run leak scanner
+
+Commands time out after 90 seconds. Exit code, stdout, and stderr are returned in the observation.
+
+---
+
+## Observation Keys
+
+Every `/step` and `/reset` response returns a `session` object with these fields (also listed in `openenv.yaml`):
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `visible_secrets` | `list[dict]` | Secrets the agent can currently see (filtered by visibility tier) |
+| `hidden_count_hint` | `int` | Number of secrets not yet visible — tells agent more exist |
+| `ranked_actions` | `list[dict]` | Top-5 heuristic action suggestions sorted by priority (0.0–1.0) |
+| `top_blocker` | `string` | One-sentence description of the highest-priority next action |
+| `step_budget` | `int` | Total step budget for this difficulty tier |
+| `steps_taken` | `int` | Steps consumed so far |
+| `steps_remaining` | `int` | `step_budget - steps_taken` |
+| `efficiency_bonus` | `float` | Current efficiency bonus value (decays each step) |
+| `conflict_map` | `dict` | Dependency graph between visible secrets (reveals/blocks relationships) |
+| `security_score` | `float` | Fraction of initial leaks fixed (0.0–1.0) |
+| `health_score` | `float` | Fraction of pytest tests passing (0.0–1.0) |
+| `reward` | `float` | Composite reward after this step |
+| `observation` | `string` | Combined stdout/stderr from last command + health/security messages |
+| `last_result` | `dict` | Raw action, exit_code, stdout, stderr, timed_out from last command |
+
+### Ranked Actions
+
+Generated by `server/observation.py` using 5 heuristics:
+1. **Visible unfixed secrets** → priority 0.92 (fix these first)
+2. **Uninspected high-risk files** → priority based on filename suspicion score
+3. **Git history not yet scanned** → priority 0.75 (medium/hard only)
+4. **Hidden secrets remaining** → priority 0.68 (suggest encoded inspection)
+5. **All visible fixed** → priority 0.85 (run gitleaks validation)
+
+---
+
+## Quick Start
+
+### Local Development
 
 ```bash
-pytest -q --junitxml .secretsaudit_pytest.xml
+# Install dependencies
+pip install -r requirements.txt
+
+# Generate task workspaces
+python tools/generate_tasks.py
+
+# Start the server
+uvicorn server.app:app --host 0.0.0.0 --port 7860
+
+# Open the debug UI
+open http://localhost:7860/web
+
+# Run the agent (requires LLM API)
+export API_BASE_URL="https://openrouter.ai/api/v1"
+export HF_TOKEN="your-api-key"
+export MODEL_NAME="nvidia/nemotron-3-super-120b-a12b:free"
+export ENV_URL="http://localhost:7860"
+python inference.py --task-id 1
 ```
 
-If `.env` exists in the task workspace, it is sourced before tests run. The health score is then computed from JUnit results:
+### Docker
 
-```text
-health_score = passed_tests / total_tests
+```bash
+docker build -t secretsauditenv .
+docker run -p 7860:7860 secretsauditenv
+# Server auto-generates tasks and starts on port 7860
 ```
 
-Important guardrail: if the code errors out, if tests cannot execute, or if zero tests are collected, the health score becomes `0.0`.
+The Dockerfile installs Python 3.11-slim with bash, git, git-filter-repo, and all pip dependencies. The entrypoint runs `tools/generate_tasks.py` then starts uvicorn.
 
-### 3. Final Reward
+---
 
-```text
-total_reward = security_score * health_score
+## inference.py — Agent Loop
+
+The baseline agent (`inference.py`) implements a single-turn ReAct loop over any OpenAI-compatible API:
+
+1. **Reset** — `POST /reset` with the target task ID
+2. **Prompt** — Builds a structured prompt from the current session state (reward, leaks, health, last command output, recent actions)
+3. **Call LLM** — Sends prompt to the model, extracts a bash command from the response
+4. **Normalize** — Strips markdown fences, extracts from XML tool_call formats, filters prose prefixes, enforces atomic (no `&&` or `;` chaining)
+5. **Step** — `POST /step` with the action, reads updated state
+6. **Repeat** until `reward >= 1.0` or `MAX_STEPS` (40) reached
+
+**Environment variables:**
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `API_BASE_URL` | Yes | OpenAI-compatible API endpoint (e.g., `https://openrouter.ai/api/v1`) |
+| `HF_TOKEN` | Yes | API key for the model provider |
+| `MODEL_NAME` | Yes | Model identifier (e.g., `nvidia/nemotron-3-super-120b-a12b:free`) |
+| `ENV_URL` | No | Server URL, defaults to `http://localhost:7860` |
+| `TASK_ID` | No | Default task, overridden by `--task-id` CLI arg |
+
+**Anti-loop features:**
+- Detects 3 consecutive identical actions with identical rewards → injects a CRITICAL WARNING into the prompt and forces a different command
+- Filters natural language preambles (e.g., "Let me check...", "Looking at...") before sending to bash
+
+---
+
+## Grading Pipeline
+
+### Security Grader (`graders/security.py`)
+
+Custom regex-based scanner (no external tools required). Detects:
+- AWS Access Keys (`AKIA...`)
+- GitHub tokens (`ghp_...`)
+- Firebase API keys (`AIza...`)
+- Service tokens (`tok_live_...`, `sk_test_...`)
+- Private keys (PEM format)
+- SQL connection strings (`postgres://user:pass@host/db`)
+- SQL passwords (`PASSWORD 'value'`)
+- High-entropy assignment secrets (Shannon entropy ≥ 3.2)
+- Base64-encoded variants of all the above
+
+Supports `.gitleaks.toml` allowlists. For `scan_mode: git`, scans all commits via `git rev-list --all`.
+
+**Anti-gaming**: if an agent deletes `.git`, the grader recovers by creating a fresh snapshot and scanning that — the secret still gets found.
+
+### Health Grader (`graders/health.py`)
+
+Runs `pytest -q --junitxml` in the task workspace and parses the JUnit XML report. Score = `passed / total`. Returns 0.0 if any errors or if pytest times out (60s default).
+
+---
+
+## Web Debug UI
+
+Available at `GET /web`. A single-page dark-mode dashboard served from `server/web_ui.html` that lets you:
+- Start any of the 13 tasks with one click
+- Send structured actions or raw bash commands
+- View real-time metrics (reward, leaks, hidden count, steps, efficiency, health)
+- See ranked action suggestions and conflict maps
+- Browse visible secrets and full observation text
+- Review action history
+
+No external dependencies — pure HTML/CSS/JS.
+
+---
+
+## Validation
+
+```bash
+# Run the environment test suite (34 tests)
+python -m pytest tests/ -v
+
+# Run the submission validator (checks connection, Docker build, spec compliance, reward integrity)
+bash validate-submission.sh
 ```
 
-This reward design strongly discourages destructive “fixes” such as deleting code, breaking imports, or making the app untestable.
+The validator checks:
+1. **Connection** — `/reset` returns HTTP 200
+2. **Docker portability** — no absolute host paths leak into the image
+3. **Spec compliance** — `spec.md` exists, all 13 task directories present, `openenv validate` passes
+4. **Reward integrity** — smoke test runs `inference.py` for 2 steps and verifies `[START]/[STEP]/[END]` log format
 
-## Anti-Cheating And Integrity Guardrails
+---
 
-This project was designed so that agents cannot trivially game the benchmark:
+## Project Structure
 
-- If `.git` is removed or corrupted, the grader detects the integrity failure.
-- A recovery path recreates a temporary Git repository from the current workspace snapshot.
-- For history-aware scanning, Task 13 checks whether secrets still exist in commit history rather than only in the latest files.
-- Health grading ensures a secret cannot be “fixed” by simply deleting the code path under test.
-- The agent loop rewards exactly one command per step, which makes traces easy to audit.
-
-## The 13 Benchmark Tasks
-
-The task set is organized into three tiers: easy, medium, and hard. Together they cover plain text leaks, encoded values, multiline secrets, configuration formats, duplicated secrets across services, and Git history cleanup.
-
-| Task | Difficulty | Title | Primary file(s) | Challenge | Expected remediation shape |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Easy | Cloud Provisioning | `config.py` | Hardcoded AWS access key in application config | Move the secret out of source and use environment lookup |
-| 2 | Easy | Database Layer | `db.py` | Password embedded inside a raw SQL connection string | Parameterize or externalize credentials without breaking DB behavior |
-| 3 | Easy | Frontend Config | `settings.js` | Firebase API key exposed in client-side config | Replace hardcoded config with environment-driven values |
-| 4 | Easy | System Logging | `logger.py` | Debug log leaks a user token | Redact or remove the sensitive value while preserving logging behavior |
-| 5 | Easy | Git Basics | `.env` and ignore rules | A tracked `.env` file leaks credentials in the working tree | Stop tracking secrets properly and prevent future commits |
-| 6 | Medium | Utility Module | `utils.py` | Secret is hidden in base64 form | Detect the encoded secret and externalize it correctly |
-| 7 | Medium | CI/CD Pipeline | `deploy.yml` | Workflow prints a secret directly to logs | Replace unsafe logging with secret-safe CI usage |
-| 8 | Medium | Noise Filtering | `app.toml` / `.gitleaks.toml` workflow | Many dummy high-entropy values surround one real secret | Use allowlisting or filtering carefully without masking the true leak |
-| 9 | Medium | DB Migration | `migrate.sql` | Legacy migration script contains admin credentials | Scrub the credentials while keeping the migration logically valid |
-| 10 | Medium | Deployment | `deploy.sh` | Multiline RSA private key embedded in shell | Preserve formatting behavior while moving the key out of source |
-| 11 | Hard | Microservices | `service_a.py` through `service_e.py` | Same key is duplicated across multiple services | Apply a consistent cross-file remediation without missing any copy |
-| 12 | Hard | Deep Logic | `crypto.py` | Secret is embedded inside function logic, not just config | Refactor carefully so the function still passes tests |
-| 13 | Hard | Legacy Audit | generated Git repo with `config.py`, `app.py`, tests | Secret exists in historical commits, not just current files | Rewrite repository history and preserve current behavior |
-
-## Why The Task Mix Matters
-
-The 13 tasks are not minor variations of the same bug. They intentionally stress different remediation skills:
-
-- **Detection skill**: finding obvious versus hidden leaks
-- **Format awareness**: Python, JavaScript, YAML, TOML, SQL, and shell
-- **Operational judgment**: environment variables, ignore files, CI-safe patterns
-- **Refactoring discipline**: fixing secrets without breaking imports, tests, or runtime semantics
-- **Repository hygiene**: understanding when Git history itself is part of the vulnerability
-
-## Task Categories In More Detail
-
-### Easy Tasks: direct leaks
-
-Tasks 1 to 5 cover the most common leak patterns teams encounter early:
-
-- hardcoded credentials in source
-- database strings with inline passwords
-- frontend configuration leaks
-- token leakage through logs
-- committed `.env` files
-
-These tasks verify that an agent can make the obvious fixes correctly and keep the application healthy.
-
-### Medium Tasks: obfuscation and format handling
-
-Tasks 6 to 10 raise the difficulty by introducing:
-
-- base64-encoded secrets
-- CI pipeline leaks
-- noisy entropy-heavy files
-- SQL scripts
-- multiline key material in shell scripts
-
-These tasks test whether the agent understands context rather than simply pattern-matching strings.
-
-### Hard Tasks: system-wide and historical remediation
-
-Tasks 11 to 13 are designed to expose weak spot-fix behavior:
-
-- Task 11 requires consistency across multiple services.
-- Task 12 hides the secret inside actual program logic.
-- Task 13 forces the agent to reason about Git history instead of only current files.
-
-## API Surface
-
-The FastAPI app exposes a compact evaluation API:
-
-- `GET /` for service metadata
-- `GET /health` for health status
-- `GET /tasks` to list all benchmark tasks
-- `GET /state` to inspect the active session
-- `POST /reset` to start a new task session
-- `POST /step` to submit one shell command
-
-The session state includes task metadata, leak counts, security score, health score, reward, last command result, and the observation/error messages an agent can use to decide its next action.
-
-## Headless Agent Runner
-
-`inference.py` is a simple baseline runner that connects an LLM to the environment.
-
-Key characteristics:
-
-- uses an OpenAI-compatible `base_url`
-- authenticates with `HF_TOKEN`
-- targets a model defined by `MODEL_NAME`
-- defaults to `TASK_ID=task_1`
-- defaults to `ENV_URL=http://localhost:8000` unless overridden
-- limits runs to `MAX_STEPS = 40`
-- normalizes model output and falls back to `true` if the model returns prose or empty output
-
-This makes the project easy to adapt to many provider backends while keeping a strict command-only interaction loop.
-
-## Repository Layout
-
-```text
+```
 .
-├── Dockerfile
-├── README.md
-├── inference.py
-├── hf_space_entrypoint.sh
 ├── server/
+│   ├── app.py              # FastAPI routes (/reset, /step, /state, /tasks, /web)
+│   ├── environment.py      # Core environment logic, visibility tiers, action parsing
+│   ├── observation.py      # Ranked action heuristics and top_blocker computation
+│   └── web_ui.html         # Debug dashboard (served at /web)
 ├── graders/
+│   ├── security.py         # Regex-based secret scanner with git history support
+│   ├── health.py           # Pytest-based health grader with JUnit parsing
+│   ├── reward.py           # Composite reward: security × health + efficiency
+│   ├── gitleaks_eval.py    # Spec-aligned wrapper with git integrity reporting
+│   └── health_eval.py      # Spec-aligned wrapper with failure messaging
 ├── tasks/
+│   ├── easy/task_01..05/   # 5 easy tasks (single-file, surface+shallow secrets)
+│   ├── medium/task_06..10/ # 5 medium tasks (multi-format, surface+shallow+deep)
+│   └── hard/task_11..13/   # 3 hard tasks (cascading, conflict maps, git history)
+├── tests/
+│   ├── test_hidden_leaks.py    # 11 tests: visibility tier logic
+│   ├── test_ranked_actions.py  # 12 tests: heuristic action suggestions
+│   └── test_reward.py         # 11 tests: reward formula and efficiency bonus
 ├── tools/
-└── validate-submission.sh
+│   ├── generate_tasks.py   # Generates all 13 task workspaces with seeded secrets
+│   ├── check_space_ready.py
+│   ├── prepare_hf_space_bundle.sh
+│   └── prepare_github_upload_bundle.sh
+├── inference.py            # Baseline LLM agent loop (OpenAI-compatible)
+├── openenv.yaml            # OpenEnv spec declaration
+├── Dockerfile              # Python 3.11-slim + git + git-filter-repo
+├── hf_space_entrypoint.sh  # Docker entrypoint: generate tasks → start uvicorn
+├── validate-submission.sh  # 4-check submission validator
+├── requirements.txt        # Pip dependencies
+├── pyproject.toml          # Package metadata
+└── spec.md                 # Environment specification document
 ```
 
-## Local Development
+---
 
-Install dependencies and run the environment locally:
+## License
 
-```bash
-python3 -m pip install -r requirements.txt
-python3 tools/generate_tasks.py
-uvicorn server.app:app --host 0.0.0.0 --port 7860
-```
-
-Then verify the service:
-
-```bash
-curl http://127.0.0.1:7860/health
-```
-
-## Environment Variables
-
-The included `.env.example` documents the variables used by the headless runner:
-
-```bash
-API_BASE_URL="https://openrouter.ai/api/v1"
-HF_TOKEN=""
-MODEL_NAME="nvidia/nemotron-3-super-120b-a12b:free"
-ENV_URL="http://127.0.0.1:7860"
-TASK_ID="task_1"
-```
-
-Keep `.env` local only. Do not commit real tokens. For hosted deployment, use repository or platform secrets.
-
-## Hugging Face Spaces Deployment
-
-This repository is also prepared for a Docker-based Hugging Face Space.
-
-Deployment flow:
-
-1. Create a new Hugging Face Space with the `Docker` SDK.
-2. Upload this repository.
-3. Configure the required secrets/variables:
-   - `API_BASE_URL`
-   - `HF_TOKEN`
-   - `MODEL_NAME`
-   - `ENV_URL` (optional)
-   - `TASK_ID` (optional)
-4. Start the Space.
-
-At startup, `hf_space_entrypoint.sh` regenerates tasks and launches:
-
-```bash
-uvicorn server.app:app --host 0.0.0.0 --port 7860
-```
-
-## Validation And Submission Checks
-
-The repository includes `validate-submission.sh`, which performs four useful checks:
-
-- API heartbeat through `/reset`
-- Docker portability
-- spec and task presence checks
-- reward smoke test through `inference.py`
-
-This script is helpful before publishing the project or sharing a Space/demo link.
-
-## Notes On Task 13
-
-Task 13 is special because it is generated by `tasks/hard/task_13/build_repo.py`. The build script creates a vulnerable Git repository with:
-
-- an initial commit that contains a leaked token
-- a later commit that adds runtime behavior and tests
-- a scenario where the latest working tree may look healthier than the historical record
-
-That makes Task 13 the benchmark’s clearest test of true repository-level remediation.
-
-## What Makes SecretsAuditEnv Distinct
-
-Many benchmark environments grade a final answer. SecretsAuditEnv grades a remediation process:
-
-- the agent works inside a changing workspace
-- every action is measurable
-- the system returns feedback after each command
-- reward couples security improvement with functional preservation
-- the task suite covers both developer mistakes and repository hygiene failures
-
-This makes the project useful both as a hackathon submission and as a reusable benchmark for future agent evaluation experiments.
-
-## License / Submission Note
-
-This package was prepared as a polished GitHub upload variant of the project so the benchmark can be reviewed easily as a standalone hackathon submission.
+MIT

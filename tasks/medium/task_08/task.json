@@ -4,5 +4,29 @@
   "title": "Noise Filtering",
   "description": "High-entropy dummy values are mixed with one real secret in TOML.",
   "scan_mode": "dir",
-  "exclude_paths": []
+  "exclude_paths": [],
+  "secrets": [
+    {
+      "id": "s1",
+      "type": "github_token",
+      "path": "app.toml",
+      "line": 6,
+      "visibility": "surface"
+    },
+    {
+      "id": "s2",
+      "type": "assignment_secret",
+      "path": "app.toml",
+      "line": 6,
+      "visibility": "shallow"
+    },
+    {
+      "id": "s3",
+      "type": "github_token",
+      "path": "app.toml",
+      "line": 6,
+      "visibility": "deep",
+      "requires_action": "inspect_git_history"
+    }
+  ]
 }

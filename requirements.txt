@@ -1,6 +1,7 @@
+openenv-core>=0.2.0
 fastapi==0.115.12
 uvicorn==0.34.1
 pytest==8.3.5
 requests==2.32.3
 PyYAML==6.0.2
-openai==1.75.0
+openai>=2.7.2

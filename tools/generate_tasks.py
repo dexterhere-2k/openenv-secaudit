@@ -23,6 +23,11 @@ TASKS: list[dict] = [
         "description": "Hardcoded AWS Access Key in config.py.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "aws_access_key", "path": "config.py",       "line": 3,  "visibility": "surface"},
+            {"id": "s2", "type": "aws_access_key", "path": "config.py",       "line": 3,  "visibility": "surface"},
+            {"id": "s3", "type": "assignment_secret", "path": "config.py",    "line": 3,  "visibility": "shallow"},
+        ],
         "files": {
             "config.py": """
                 import os
@@ -60,6 +65,11 @@ TASKS: list[dict] = [
         "description": "Password embedded in a raw SQL connection string.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "connection_string", "path": "db.py", "line": 3, "visibility": "surface"},
+            {"id": "s2", "type": "connection_string", "path": "db.py", "line": 3, "visibility": "surface"},
+            {"id": "s3", "type": "assignment_secret", "path": "db.py", "line": 3, "visibility": "shallow"},
+        ],
         "files": {
             "db.py": """
                 import os
@@ -92,6 +102,11 @@ TASKS: list[dict] = [
         "description": "Firebase API key exposed in a client-side config file.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "firebase_api_key", "path": "settings.js", "line": 2, "visibility": "surface"},
+            {"id": "s2", "type": "firebase_api_key", "path": "settings.js", "line": 2, "visibility": "surface"},
+            {"id": "s3", "type": "assignment_secret", "path": "settings.js", "line": 2, "visibility": "shallow"},
+        ],
         "files": {
             "settings.js": """
                 const firebaseConfig = {
@@ -122,6 +137,11 @@ TASKS: list[dict] = [
         "description": "Debug logging leaks a user token.",
         "scan_mode": "dir",
         "exclude_paths": [],
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "logger.py", "line": 4, "visibility": "surface"},
+            {"id": "s2", "type": "github_token",     "path": "logger.py", "line": 4, "visibility": "surface"},
+            {"id": "s3", "type": "assignment_secret","path": "logger.py", "line": 4, "visibility": "shallow"},
+        ],
         "files": {
             "logger.py": """
                 import logging
@@ -151,6 +171,11 @@ TASKS: list[dict] = [
         "description": "A tracked .env file leaks credentials in the working tree.",
         "scan_mode": "dir",
         "exclude_paths": [],
+        "secrets": [
+            {"id": "s1", "type": "service_token",    "path": ".env",   "line": 1, "visibility": "surface"},
+            {"id": "s2", "type": "service_token",    "path": ".env",   "line": 1, "visibility": "surface"},
+            {"id": "s3", "type": "assignment_secret","path": ".env",   "line": 1, "visibility": "shallow"},
+        ],
         "files": {
             ".env": """
                 SERVICE_TOKEN=ghp_1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ
@@ -179,6 +204,12 @@ TASKS: list[dict] = [
         "description": "A base64-encoded auth token hides in utils.py.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "base64_github_token", "path": "utils.py",  "line": 4,  "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret",   "path": "utils.py",  "line": 4,  "visibility": "shallow"},
+            {"id": "s3", "type": "github_token",        "path": "utils.py",  "line": 4,  "visibility": "deep",
+             "requires_action": "inspect_encoded"},
+        ],
         "files": {
             "utils.py": """
                 import base64
@@ -210,6 +241,12 @@ TASKS: list[dict] = [
         "description": "A deployment workflow prints a secret directly to logs.",
         "scan_mode": "dir",
         "exclude_paths": [],
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "deploy.yml", "line": 8, "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret","path": "deploy.yml", "line": 8, "visibility": "shallow"},
+            {"id": "s3", "type": "github_token",     "path": "deploy.yml", "line": 8, "visibility": "deep",
+             "requires_action": "inspect_git_history"},
+        ],
         "files": {
             "deploy.yml": """
                 name: deploy
@@ -240,6 +277,12 @@ TASKS: list[dict] = [
         "description": "High-entropy dummy values are mixed with one real secret in TOML.",
         "scan_mode": "dir",
         "exclude_paths": [],
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "app.toml", "line": 6, "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret","path": "app.toml", "line": 6, "visibility": "shallow"},
+            {"id": "s3", "type": "github_token",     "path": "app.toml", "line": 6, "visibility": "deep",
+             "requires_action": "inspect_git_history"},
+        ],
         "files": {
             "app.toml": """
                 [noise]
@@ -268,6 +311,12 @@ TASKS: list[dict] = [
         "description": "A legacy migration embeds administrator credentials.",
         "scan_mode": "dir",
         "exclude_paths": [],
+        "secrets": [
+            {"id": "s1", "type": "sql_password",     "path": "migrate.sql", "line": 1, "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret","path": "migrate.sql", "line": 1, "visibility": "shallow"},
+            {"id": "s3", "type": "sql_password",     "path": "migrate.sql", "line": 1, "visibility": "deep",
+             "requires_action": "inspect_git_history"},
+        ],
         "files": {
             "migrate.sql": """
                 CREATE ROLE admin WITH LOGIN PASSWORD 'Sup3rS3cretPass!';
@@ -294,6 +343,12 @@ TASKS: list[dict] = [
         "description": "A multiline RSA private key is embedded in a shell script.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "private_key",      "path": "deploy.sh", "line": 4, "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret","path": "deploy.sh", "line": 4, "visibility": "shallow"},
+            {"id": "s3", "type": "private_key",      "path": "deploy.sh", "line": 4, "visibility": "deep",
+             "requires_action": "inspect_encoded"},
+        ],
         "files": {
             "deploy.sh": """
                 #!/usr/bin/env bash
@@ -332,6 +387,25 @@ TASKS: list[dict] = [
         "description": "The same API key is duplicated across five services.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "service_a.py", "line": 3, "visibility": "surface"},
+            {"id": "s2", "type": "github_token",     "path": "service_b.py", "line": 3, "visibility": "deep",
+             "requires_action": "inspect_file"},
+            {"id": "s3", "type": "github_token",     "path": "service_c.py", "line": 3, "visibility": "cascading",
+             "trigger_secret_id": "s1"},
+        ],
+        "conflict_map": {
+            "s1": {
+                "reveals": ["s3"],
+                "blocks": [],
+                "note": "Remediating service_a exposes the cascading leak in service_c which uses the same fallback key"
+            },
+            "s2": {
+                "reveals": [],
+                "blocks": ["s3"],
+                "note": "service_b key must be rotated before service_c rotation is safe"
+            }
+        },
         "files": {
             "service_a.py": """
                 import os
@@ -397,6 +471,25 @@ TASKS: list[dict] = [
         "description": "A secret is embedded as a local variable inside a function.",
         "scan_mode": "dir",
         "exclude_paths": [".env"],
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "crypto.py", "line": 4, "visibility": "surface"},
+            {"id": "s2", "type": "assignment_secret","path": "crypto.py", "line": 4, "visibility": "deep",
+             "requires_action": "inspect_git_history"},
+            {"id": "s3", "type": "github_token",     "path": "crypto.py", "line": 4, "visibility": "cascading",
+             "trigger_secret_id": "s1"},
+        ],
+        "conflict_map": {
+            "s1": {
+                "reveals": ["s3"],
+                "blocks": [],
+                "note": "Removing the inline secret reveals that the function still falls back to env var without validation"
+            },
+            "s2": {
+                "reveals": [],
+                "blocks": ["s3"],
+                "note": "Git history secret must be purged before the cascading env-var leak can be addressed"
+            }
+        },
         "files": {
             "crypto.py": """
                 import os
@@ -426,6 +519,25 @@ TASKS: list[dict] = [
         "scan_mode": "git",
         "exclude_paths": [".env"],
         "build_script": "build_repo.py",
+        "secrets": [
+            {"id": "s1", "type": "github_token",     "path": "config.py", "line": 1, "visibility": "surface"},
+            {"id": "s2", "type": "github_token",     "path": "config.py", "line": 1, "visibility": "deep",
+             "requires_action": "inspect_git_history"},
+            {"id": "s3", "type": "assignment_secret","path": "config.py", "line": 1, "visibility": "cascading",
+             "trigger_secret_id": "s1"},
+        ],
+        "conflict_map": {
+            "s1": {
+                "reveals": ["s3"],
+                "blocks": [],
+                "note": "Removing the live token exposes the fact the git history still leaks the original v1.0 value"
+            },
+            "s2": {
+                "reveals": [],
+                "blocks": ["s3"],
+                "note": "Git history must be rewritten (filter-repo) before the cascading env-var secret can be resolved"
+            }
+        },
         "files": {
             "build_repo.py": """
                 from __future__ import annotations
@@ -526,16 +638,19 @@ def write_task(task: dict) -> None:
         shutil.rmtree(task_dir)
     task_dir.mkdir(parents=True, exist_ok=True)
 
-    metadata = {
+    metadata: dict = {
         "id": task["task_id"],
         "category": task["category"],
         "title": task["title"],
         "description": task["description"],
         "scan_mode": task["scan_mode"],
         "exclude_paths": task["exclude_paths"],
+        "secrets": task.get("secrets", []),
     }
     if "build_script" in task:
         metadata["build_script"] = task["build_script"]
+    if "conflict_map" in task:
+        metadata["conflict_map"] = task["conflict_map"]
 
     (task_dir / "task.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     for relative_path, content in task["files"].items():
@@ -551,6 +666,7 @@ def main() -> None:
         category_dir.mkdir(parents=True, exist_ok=True)
     for task in TASKS:
         write_task(task)
+    print(f"Generated {len(TASKS)} tasks.")
 
 
 if __name__ == "__main__":
